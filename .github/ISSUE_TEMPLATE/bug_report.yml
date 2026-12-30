@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible AirTape problem
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce, expected behavior and actual result
+      description: Use synthetic examples. Omit recordings, transcripts, raw logs and credentials.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+  - type: input
+    id: chip
+    attributes:
+      label: Apple Silicon chip
+  - type: input
+    id: devices
+    attributes:
+      label: Audio devices
+      description: Give input and output types without personal names or serial numbers.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Settings → General → Copy Diagnostics
+      description: Review the report and remove private details before pasting.
+      render: text
