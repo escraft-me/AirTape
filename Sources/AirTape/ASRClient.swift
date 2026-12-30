@@ -77,6 +77,18 @@ struct ASRClient: Sendable {
     var error: String?
   }
 
+  static func mimeType(for url: URL) -> String {
+    switch url.pathExtension.lowercased() {
+    case "wav": "audio/wav"
+    case "aac": "audio/aac"
+    case "m4a", "mp4": "audio/mp4"
+    case "mp3": "audio/mpeg"
+    case "flac": "audio/flac"
+    case "aiff", "aif": "audio/aiff"
+    case "caf": "audio/x-caf"
+    default: "application/octet-stream"
+    }
+  }
   static func progressLabel(stage: String?, percent: Int?, detail: String?, status: String?,
                             language: ResolvedLanguage = L10n.current) -> String {
     let status = status?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -155,13 +167,12 @@ struct ASRClient: Sendable {
       try line("Content-Disposition: form-data; name=\"\(key)\"\r\n")
       try line(value)
     }
-    let ext = fileURL.pathExtension
     try line("--" + boundary)
     let safeFilename = fileURL.lastPathComponent.components(
       separatedBy: CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "\"\\"))
     ).joined(separator: "_")
     try line("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename)\"")
-    try line("Content-Type: audio/\(ext == "wav" ? "wav" : "mp4")\r\n")
+    try line("Content-Type: \(Self.mimeType(for: fileURL))\r\n")
     let input = try FileHandle(forReadingFrom: fileURL)
     defer { try? input.close() }
     while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {

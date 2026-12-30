@@ -78,6 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     .defaultSize(width: 960, height: 640)
     .commands {
+      CommandGroup(after: .newItem) {
+        Button(L10n.text("导入音频…", "Import Audio…", language: app.language)) {
+          app.promptImportAudio()
+        }
+        .keyboardShortcut("i", modifiers: .command)
+      }
       CommandGroup(after: .windowArrangement) {
         Button(L10n.text("打开主窗口", "Open AirTape", language: app.language)) {
           delegate.showMain()

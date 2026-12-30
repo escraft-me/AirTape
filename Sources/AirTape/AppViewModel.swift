@@ -122,6 +122,53 @@ final class AppViewModel: ObservableObject {
       NSWorkspace.shared.open(prefs.archiveDirectory)
     }
   }
+  func promptImportAudio() {
+    let panel = NSOpenPanel()
+    panel.title = L10n.text("导入外部音频", "Import Audio Files")
+    panel.prompt = L10n.text("导入", "Import")
+    panel.allowsMultipleSelection = true
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowedContentTypes = RecordingLibrary.allowedContentTypes
+    guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+    importAudio(from: panel.urls)
+  }
+  @discardableResult
+  func importAudio(from urls: [URL]) -> Task<Void, Never> {
+    let files = urls.filter(\.isFileURL)
+    guard !files.isEmpty else { return Task {} }
+    let library = self.library
+    let organizeByMonth = prefs.organizeByMonth
+    let language = self.language
+    return Task { [weak self] in
+      let result = await Task.detached(priority: .userInitiated) { () -> (imported: [URL], failed: Int, firstError: String?) in
+        var imported = [URL]()
+        var failed = 0
+        var firstError: String?
+        for url in files {
+          do {
+            imported.append(try library.importAudio(from: url, organizeByMonth: organizeByMonth, language: language))
+          } catch {
+            failed += 1
+            if firstError == nil { firstError = L10n.errorMessage(error) }
+          }
+        }
+        return (imported, failed, firstError)
+      }.value
+      guard let self else { return }
+      DiagLog.shared.write("Imported audio count=\(result.imported.count) failed=\(result.failed)")
+      if !result.imported.isEmpty && result.failed == 0 {
+        message = result.imported.count == 1
+          ? L10n.text("已导入 ", "Imported ") + result.imported[0].lastPathComponent
+          : L10n.text("已导入 \(result.imported.count) 条音频", "Imported \(result.imported.count) audio files")
+      } else if !result.imported.isEmpty && result.failed > 0 {
+        message = L10n.text("已导入 \(result.imported.count) 条，\(result.failed) 条失败", "Imported \(result.imported.count), \(result.failed) failed")
+      } else {
+        message = result.firstError ?? L10n.text("导入失败", "Import failed")
+      }
+      refresh()
+    }
+  }
   private let store: SettingsStore
   private let capture = AudioCaptureEngine()
   private var player: AVAudioPlayer?

@@ -17,6 +17,7 @@ struct MainWindowView: View {
   @State private var columnVisibility: NavigationSplitViewVisibility = .all
   @State private var filter = LibraryFilter.all
   @State private var query = ""
+  @State private var isDropTargeted = false
   @Environment(\.openSettings) private var openSettings
   var body: some View {
     NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -58,9 +59,15 @@ struct MainWindowView: View {
         .navigationSubtitle(L10n.recordingCount(app.recordings.count))
         .toolbar {
           ToolbarItemGroup(placement: .primaryAction) {
-            Button(L10n.text("刷新", "Refresh"), systemImage: "arrow.clockwise", action: app.refresh).help(L10n.text("刷新", "Refresh"))
-            Button(L10n.text("打开录音文件夹", "Open Recordings Folder"), systemImage: "folder", action: app.openFolder).help(L10n.text("打开录音文件夹", "Open Recordings Folder"))
-            Button(L10n.text("设置", "Settings"), systemImage: "gearshape") { openSettings() }.help(L10n.text("设置", "Settings"))
+            Group {
+              Button(L10n.text("导入音频…", "Import Audio…"), systemImage: "plus", action: app.promptImportAudio)
+                .help(L10n.text("导入外部音频（⌘I）", "Import External Audio (⌘I)"))
+              Button(L10n.text("刷新", "Refresh"), systemImage: "arrow.clockwise", action: app.refresh).help(L10n.text("刷新", "Refresh"))
+              Button(L10n.text("打开录音文件夹", "Open Recordings Folder"), systemImage: "folder", action: app.openFolder).help(L10n.text("打开录音文件夹", "Open Recordings Folder"))
+              Button(L10n.text("设置", "Settings"), systemImage: "gearshape") { openSettings() }.help(L10n.text("设置", "Settings"))
+            }
+            .labelStyle(.iconOnly)
+            .imageScale(.medium)
           }
         }
     }
@@ -163,7 +170,6 @@ struct MainWindowView: View {
         $0.matches(query) && (filter == .all || $0.transcript == (filter == .transcribed))
       }
       if results.isEmpty {
-        Spacer()
         VStack(spacing: 12) {
           let empty = app.recordings.isEmpty
           Image(systemName: empty ? "waveform.badge.mic" : "magnifyingglass").font(
@@ -171,8 +177,14 @@ struct MainWindowView: View {
           ).foregroundStyle(Palette.blue)
           Text(empty ? L10n.text("暂无录音", "No Recordings") : L10n.text("没有匹配的录音", "No Matching Recordings")).font(.system(size: 18, weight: .semibold))
           Text(empty ? L10n.text("停止并保存后，你的第一条录音会出现在这里。", "Your first recording will appear here when you stop and save it.") : L10n.text("试试其他标题或日期。", "Try another title or date.")).foregroundStyle(Palette.muted)
+          if empty {
+            Button(L10n.text("导入音频…", "Import Audio…"), systemImage: "waveform.badge.plus", action: app.promptImportAudio)
+              .labelStyle(.titleAndIcon)
+              .secondaryCapsule()
+          }
         }
-        Spacer()
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ScrollView {
           LazyVStack(spacing: 12) {
@@ -182,9 +194,39 @@ struct MainWindowView: View {
       }
     }
     .padding([.horizontal, .bottom], 24)
-    .padding(.top, 16)
+    .padding(.top, app.recordings.isEmpty ? 24 : 16)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color(nsColor: .textBackgroundColor))
+    .overlay {
+      if isDropTargeted {
+        ZStack {
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Palette.blue.opacity(0.08))
+            .overlay(
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Palette.blue.opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+            )
+            .padding(14)
+          Label(L10n.text("松开以导入音频", "Drop to Import Audio"), systemImage: "waveform.badge.plus")
+            .labelStyle(.titleAndIcon)
+            .multilineTextAlignment(.center)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+        }
+        .allowsHitTesting(false)
+      }
+    }
+    .dropDestination(for: URL.self) { items, _ in
+      let fileURLs = items.filter(\.isFileURL)
+      guard !fileURLs.isEmpty else { return false }
+      app.importAudio(from: fileURLs)
+      return true
+    } isTargeted: { targeted in
+      isDropTargeted = targeted
+    }
   }
 }
 
@@ -271,6 +313,9 @@ struct LibraryRow: View {
   @State private var editing = false
   @State private var title = ""
   @State private var hover = false
+  private enum CopyFeedback { case info, markdown }
+  @State private var copied: CopyFeedback?
+  @State private var copyResetTask: Task<Void, Never>?
   @State private var preview = false
   @State private var markdown = ""
   var url: URL { item.id }
@@ -324,20 +369,26 @@ struct LibraryRow: View {
     }.modifier(CardSurface(hovered: hover)).onHover { hover = $0 }
       .sheet(isPresented: $preview) {
         VStack(alignment: .leading, spacing: 16) {
-          HStack {
-            Text(item.displayTitle).lineLimit(1).font(.headline)
-            Spacer()
-            Badge(text: L10n.characterCount(markdown.count), color: .secondary)
-            Button(L10n.text("导出 Markdown…", "Export Markdown…")) {
-              let panel = NSSavePanel()
-              panel.nameFieldStringValue = url.sidecar.lastPathComponent
-              if panel.runModal() == .OK, let destination = panel.url {
-                app.perform { try markdown.write(to: destination, atomically: true, encoding: .utf8) }
-              }
-            }
-            Button(L10n.text("复制全文", "Copy All")) { copy(markdown) }
-            Button(L10n.text("外部打开", "Open Externally")) { NSWorkspace.shared.open(url.sidecar) }
+          HStack(spacing: 8) {
+            Text(item.displayTitle).lineLimit(1).truncationMode(.tail).font(.headline)
+              .help(item.displayTitle)
+            Spacer(minLength: 8)
+            Badge(text: L10n.characterCount(markdown.count), color: .secondary).fixedSize()
             IconAction(L10n.text("关闭", "Close"), "xmark") { preview = false }
+          }
+          HStack(spacing: 8) {
+            Button(copied == .info ? L10n.text("已复制", "Copied") : L10n.text("复制信息", "Copy Info")) {
+              copyWithFeedback(item.agentContext(characterCount: markdown.count), .info)
+            }
+            .help(L10n.text("复制标题、时长、逐字稿与音频文件路径，方便粘贴给 AI Agent", "Copy title, duration, transcript path, and audio path for AI agents"))
+            .fixedSize()
+            Button(copied == .markdown ? L10n.text("已复制", "Copied") : L10n.text("复制全文", "Copy All")) {
+              copyWithFeedback(markdown, .markdown)
+            }
+            .fixedSize()
+            Button(L10n.text("外部打开", "Open")) { NSWorkspace.shared.open(url.sidecar) }
+              .help(L10n.text("在外部应用中打开逐字稿", "Open transcript in default app"))
+              .fixedSize()
           }.secondaryCapsule()
           Divider()
           ScrollView {
@@ -348,7 +399,11 @@ struct LibraryRow: View {
                 ?? AttributedString(markdown)
             ).textSelection(.enabled).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading)
           }
-        }.padding(24).frame(width: 600, height: 480)
+        }.padding(24).frame(width: 640, height: 480)
+          .onDisappear {
+            copyResetTask?.cancel()
+            copied = nil
+          }
       }
   }
   @ViewBuilder private var recoveryButtons: some View {
@@ -386,7 +441,14 @@ struct LibraryRow: View {
       }.disabled(app.transfers[url] != nil)
       Menu {
         Button(L10n.text("重新转写", "Transcribe Again")) { app.upload(url) }.disabled(!item.transcript || editing)
-        Button(L10n.text("复制文件路径", "Copy File Path")) { copy(url.path) }
+        if item.transcript {
+          Button(L10n.text("复制逐字稿信息", "Copy Transcript Info")) {
+            let count = (try? String(contentsOf: url.sidecar, encoding: .utf8))?.count
+            copy(item.agentContext(characterCount: count))
+          }
+          Button(L10n.text("复制逐字稿路径", "Copy Transcript Path")) { copy(url.sidecar.path) }
+        }
+        Button(L10n.text("复制音频路径", "Copy Audio Path")) { copy(url.path) }
         Divider()
         Button(L10n.text("移至废纸篓", "Move to Trash"), role: .destructive) {
           if app.playing == url { app.stopPlayback() }
@@ -412,5 +474,15 @@ struct LibraryRow: View {
   private func copy(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
+  }
+  private func copyWithFeedback(_ text: String, _ feedback: CopyFeedback) {
+    copy(text)
+    copied = feedback
+    copyResetTask?.cancel()
+    copyResetTask = Task {
+      try? await Task.sleep(for: .seconds(1.8))
+      guard !Task.isCancelled else { return }
+      copied = nil
+    }
   }
 }

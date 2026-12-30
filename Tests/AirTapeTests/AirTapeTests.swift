@@ -846,4 +846,129 @@ final class ReleaseTests: XCTestCase {
     XCTAssertTrue(library.scan().isEmpty)
     XCTAssertTrue(try JSONDecoder().decode([String: [String: Double]].self, from: Data(contentsOf: cache)).isEmpty)
   }
+
+  func testRecordingAgentContext() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+
+    let stampedURL = URL(fileURLWithPath: "/tmp/recordings/2026-12-30_180028_Design Sync.m4a")
+    let stamped = Recording(
+      id: stampedURL,
+      date: Date(timeIntervalSince1970: 0),
+      size: 1024,
+      duration: 3991,
+      transcript: true
+    )
+    XCTAssertEqual(
+      stamped.agentContext(characterCount: 30728, calendar: calendar),
+      [
+        "Title: Design Sync",
+        "Recorded: 2026-12-30 18:00:28",
+        "Duration: 1:06:31",
+        "Characters: 30728",
+        "Transcript: /tmp/recordings/2026-12-30_180028_Design Sync.md",
+        "Audio: /tmp/recordings/2026-12-30_180028_Design Sync.m4a",
+      ].joined(separator: "\n")
+    )
+
+    let plainURL = URL(fileURLWithPath: "/tmp/recordings/Standup.wav")
+    let fallbackDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 9, minute: 5, second: 3)))
+    let plain = Recording(
+      id: plainURL,
+      date: fallbackDate,
+      size: 512,
+      duration: 125,
+      transcript: false
+    )
+    XCTAssertEqual(
+      plain.agentContext(calendar: calendar),
+      [
+        "Title: Standup",
+        "Recorded: 2026-12-31 09:05:03",
+        "Duration: 02:05",
+        "Audio: /tmp/recordings/Standup.wav",
+      ].joined(separator: "\n")
+    )
+  }
+
+  func testImportAudio() throws {
+    let root = try fixture()
+    let external = try fixture()
+    defer {
+      try? FileManager.default.removeItem(at: root)
+      try? FileManager.default.removeItem(at: external)
+    }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+    let library = RecordingLibrary(root: root)
+
+    func writeWav(at url: URL) throws {
+      let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410))
+      buffer.frameLength = 4410
+      try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
+
+    // 1. Valid external WAV into YYYY-MM/ folder with timestamp prefix; original preserved.
+    let src = external.appending(path: "ClientCall.wav")
+    try writeWav(at: src)
+    let first = try library.importAudio(from: src, organizeByMonth: true, calendar: calendar)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: src.path))
+    XCTAssertTrue(first.deletingLastPathComponent().lastPathComponent.range(of: #"^\d{4}-(0[1-9]|1[012])$"#, options: .regularExpression) != nil)
+    XCTAssertTrue(first.lastPathComponent.hasSuffix("_ClientCall.wav"))
+    let scannedFirst = library.scan()
+    XCTAssertEqual(scannedFirst.count, 1)
+    XCTAssertEqual(scannedFirst[0].displayTitle, "ClientCall")
+    XCTAssertGreaterThan(scannedFirst[0].duration, 0)
+
+    // 2. Duplicate import avoids collision via "-2" suffix.
+    let second = try library.importAudio(from: src, organizeByMonth: true, calendar: calendar)
+    XCTAssertNotEqual(second.path, first.path)
+    XCTAssertTrue(second.deletingPathExtension().lastPathComponent.hasSuffix("_ClientCall-2"))
+    XCTAssertEqual(library.scan().count, 2)
+
+    // 3. Re-importing file already inside root/YYYY-MM returns same URL without duplicating.
+    let same = try library.importAudio(from: first, organizeByMonth: true, calendar: calendar)
+    XCTAssertEqual(same.standardizedFileURL.path, first.standardizedFileURL.path)
+    XCTAssertEqual(library.scan().count, 2)
+
+    // 4. Pre-timestamped external file is not double-prefixed.
+    let stampedSrc = external.appending(path: "2026-12-30_180028_External.wav")
+    try writeWav(at: stampedSrc)
+    let stampedDest = try library.importAudio(from: stampedSrc, organizeByMonth: true, calendar: calendar)
+    XCTAssertEqual(stampedDest.deletingLastPathComponent().lastPathComponent, "2026-12")
+    XCTAssertEqual(stampedDest.lastPathComponent, "2026-12-30_180028_External.wav")
+
+    let alias = external.appending(path: "Alias.wav")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: src)
+    let imported = try library.importAudio(from: alias, organizeByMonth: false)
+    XCTAssertEqual(try imported.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile, true)
+    let monthLink = root.appending(path: "2025-01")
+    try FileManager.default.createSymbolicLink(at: monthLink, withDestinationURL: external)
+    let linkedSource = external.appending(path: "2025-01-01_120000_Test.wav")
+    try writeWav(at: linkedSource)
+    XCTAssertThrowsError(try library.importAudio(from: linkedSource, organizeByMonth: true, calendar: calendar))
+    XCTAssertFalse(library.scan().contains { $0.id.lastPathComponent == linkedSource.lastPathComponent })
+
+    // 5. Unsupported and corrupt/empty files throw.
+    let txt = external.appending(path: "notes.txt")
+    try Data("hello".utf8).write(to: txt)
+    XCTAssertThrowsError(try library.importAudio(from: txt, organizeByMonth: true, calendar: calendar))
+
+    let corrupt = external.appending(path: "broken.mp3")
+    try Data().write(to: corrupt)
+    XCTAssertThrowsError(try library.importAudio(from: corrupt, organizeByMonth: true, calendar: calendar))
+  }
+
+  func testASRMimeTypes() {
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.AAC")), "audio/aac")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.wav")), "audio/wav")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.m4a")), "audio/mp4")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.mp3")), "audio/mpeg")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.flac")), "audio/flac")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.aiff")), "audio/aiff")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.caf")), "audio/x-caf")
+    XCTAssertEqual(ASRClient.mimeType(for: URL(fileURLWithPath: "/tmp/a.bin")), "application/octet-stream")
+  }
 }

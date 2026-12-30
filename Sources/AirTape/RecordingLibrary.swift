@@ -1,4 +1,5 @@
 import AVFoundation
+import UniformTypeIdentifiers
 
 extension URL {
   var sidecar: URL { deletingPathExtension().appendingPathExtension("md") }
@@ -58,6 +59,28 @@ struct Recording: Identifiable {
     return keyword.isEmpty || displayTitle.localizedCaseInsensitiveContains(keyword)
       || id.lastPathComponent.localizedCaseInsensitiveContains(keyword)
   }
+
+  func agentContext(characterCount: Int? = nil, calendar: Calendar = .current) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = calendar
+    formatter.timeZone = calendar.timeZone
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let timestamp = Self.timestamp(for: id, formatter: Self.timestampFormatter(calendar: calendar)) ?? date
+    var lines = [
+      "Title: \(displayTitle)",
+      "Recorded: \(formatter.string(from: timestamp))",
+      "Duration: \(AppViewModel.clock(duration))",
+    ]
+    if let characterCount {
+      lines.append("Characters: \(characterCount)")
+    }
+    if transcript {
+      lines.append("Transcript: \(id.sidecar.path)")
+    }
+    lines.append("Audio: \(id.path)")
+    return lines.joined(separator: "\n")
+  }
   let id: URL
   let date: Date
   let size: Int
@@ -65,6 +88,10 @@ struct Recording: Identifiable {
   let transcript: Bool
 }
 struct RecordingLibrary: Sendable {
+  static let supportedExtensions: Set<String> = ["wav", "m4a", "mp3", "aac", "flac", "aiff", "aif", "caf"]
+  static var allowedContentTypes: [UTType] {
+    supportedExtensions.sorted().compactMap { UTType(filenameExtension: $0) }
+  }
   let root: URL
   private struct Metadata: Codable {
     let fileSize: Int
@@ -113,11 +140,12 @@ struct RecordingLibrary: Sendable {
     }
     let top = files(root)
     let months = top.filter {
-      $0.lastPathComponent.range(of: #"^\d{4}-(0[1-9]|1[012])$"#, options: .regularExpression)
+      (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        && $0.lastPathComponent.range(of: #"^\d{4}-(0[1-9]|1[012])$"#, options: .regularExpression)
         != nil
     }
     return (top + months.flatMap(files)).compactMap { url -> Recording? in
-      guard ["wav", "m4a"].contains(url.pathExtension.lowercased()),
+      guard Self.supportedExtensions.contains(url.pathExtension.lowercased()),
         let info = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
         let size = info.fileSize, let modified = info.contentModificationDate
       else { return nil }
@@ -153,7 +181,7 @@ struct RecordingLibrary: Sendable {
     if fm.fileExists(atPath: dest.sidecar.path), !aliasesSource(dest.sidecar) {
       throw Failure(L10n.text("同名逐字稿已存在", "A transcript with this name already exists", language: language))
     }
-    for ext in ["wav", "m4a"] where ext != url.pathExtension.lowercased() {
+    for ext in Self.supportedExtensions where ext != url.pathExtension.lowercased() {
       let other = dest.deletingPathExtension().appendingPathExtension(ext)
       if fm.fileExists(atPath: other.path) { throw Failure(L10n.text("同名录音已存在", "A recording with this name already exists", language: language)) }
     }
@@ -182,6 +210,90 @@ struct RecordingLibrary: Sendable {
       try move(dest, to: url)
       throw error
     }
+  }
+  func importAudio(
+    from source: URL,
+    organizeByMonth: Bool,
+    calendar: Calendar = .current,
+    language: ResolvedLanguage = L10n.current
+  ) throws -> URL {
+    let src = source.standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard fm.fileExists(atPath: src.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+      throw Failure(L10n.text("找不到文件", "File not found", language: language))
+    }
+    let ext = src.pathExtension.lowercased()
+    guard Self.supportedExtensions.contains(ext) else {
+      let displayExt = ext.isEmpty ? L10n.text("未知", "unknown", language: language) : ext
+      throw Failure(L10n.text("不支持的音频格式（.\(displayExt)）", "Unsupported audio format (.\(displayExt))", language: language))
+    }
+    let resolvedSrc = src.resolvingSymlinksInPath().standardizedFileURL
+    guard (try? resolvedSrc.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+      let audio = try? AVAudioFile(forReading: resolvedSrc),
+      audio.fileFormat.sampleRate > 0, audio.length > 0
+    else {
+      throw Failure(L10n.text("无法读取音频文件：\(src.lastPathComponent)", "Unable to read audio file: \(src.lastPathComponent)", language: language))
+    }
+
+    let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+    let parent = resolvedSrc.deletingLastPathComponent()
+    let isInMonthFolder = parent.deletingLastPathComponent().path == resolvedRoot.path
+      && parent.lastPathComponent.range(of: #"^\d{4}-(0[1-9]|1[012])$"#, options: .regularExpression) != nil
+    if parent.path == resolvedRoot.path || isInMonthFolder {
+      return resolvedSrc
+    }
+
+    let formatter = Recording.timestampFormatter(calendar: calendar)
+    let fileDate: Date
+    let baseStem: String
+    if let existing = Recording.timestamp(for: src, formatter: formatter) {
+      fileDate = existing
+      baseStem = Self.clean(src.deletingPathExtension().lastPathComponent, maxLength: 80, language: language)
+    } else {
+      let info = try? src.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+      let now = Date()
+      if let created = info?.creationDate, created > Date(timeIntervalSince1970: 0), created <= now {
+        fileDate = created
+      } else if let modified = info?.contentModificationDate {
+        fileDate = modified
+      } else {
+        fileDate = now
+      }
+      let stamp = formatter.string(from: fileDate)
+      let title = Self.clean(src.deletingPathExtension().lastPathComponent, maxLength: 60, language: language)
+      baseStem = "\(stamp)_\(title)"
+    }
+
+    let stamp = formatter.string(from: fileDate)
+    let folder = organizeByMonth ? root.appending(path: String(stamp.prefix(7))) : root
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    if organizeByMonth, try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+      throw Failure(L10n.text("月份目录不能是符号链接", "Month folder cannot be a symbolic link", language: language))
+    }
+
+    func collides(_ stem: String) -> Bool {
+      for candidateExt in Self.supportedExtensions where fm.fileExists(atPath: folder.appending(path: stem).appendingPathExtension(candidateExt).path) {
+        return true
+      }
+      return fm.fileExists(atPath: folder.appending(path: stem).appendingPathExtension("md").path)
+    }
+
+    var stem = baseStem
+    var suffix = 2
+    while collides(stem) {
+      stem = "\(baseStem)-\(suffix)"
+      suffix += 1
+    }
+    let dest = folder.appending(path: stem).appendingPathExtension(ext)
+    let temp = folder.appending(path: ".\(UUID().uuidString).\(ext)")
+    do {
+      try fm.copyItem(at: resolvedSrc, to: temp)
+      try fm.moveItem(at: temp, to: dest)
+    } catch {
+      try? fm.removeItem(at: temp)
+      throw error
+    }
+    return dest
   }
   func trash(
     _ url: URL,
