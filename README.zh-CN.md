@@ -16,11 +16,11 @@
 brew install --cask --no-quarantine escraft-me/tap/airtape
 ```
 
-`--no-quarantine` 用于跳过 Gatekeeper 隔离检查，适用于 v1.0.0 临时签名版本。安装前请先核对[安装包 SHA-256](Homebrew/airtape.rb)。
+`--no-quarantine` 用于跳过 Gatekeeper 隔离检查，适用于 v1.0.1 临时签名版本。安装前请先核对[安装包 SHA-256](Homebrew/airtape.rb)。
 
-## 下载与 Gatekeeper（v1.0.0 · Apple 芯片 · Ad-Hoc 签名）
+## 下载与 Gatekeeper（v1.0.1 · Apple 芯片 · Ad-Hoc 签名）
 
-在 macOS 14.2 及以上版本，从 [GitHub Releases](https://github.com/escraft-me/AirTape/releases) 下载 **AirTape-1.0.0.dmg**，将 AirTape 拖入“应用程序”。此版本采用临时签名，尚未通过 Apple 公证。如果 Gatekeeper 拦截，请先核对[安装包 SHA-256](Homebrew/airtape.rb)，确认一致后在终端执行以下命令解除隔离。
+在 macOS 14.2 及以上版本，从 [GitHub Releases](https://github.com/escraft-me/AirTape/releases) 下载 **AirTape-1.0.1.dmg**，将 AirTape 拖入“应用程序”。此版本采用临时签名，尚未通过 Apple 公证。如果 Gatekeeper 拦截，请先核对[安装包 SHA-256](Homebrew/airtape.rb)，确认一致后在终端执行以下命令解除隔离。
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/AirTape.app
