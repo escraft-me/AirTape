@@ -10,6 +10,14 @@ Record both sides of a Mac call in one file. With everyone’s consent, press **
   <img src="docs/screenshots/menubar.png" alt="AirTape menu bar popover" width="26%" />
 </p>
 
+## Homebrew
+
+```sh
+brew install --cask --no-quarantine escraft-me/tap/airtape
+```
+
+`--no-quarantine` skips Gatekeeper quarantine for the ad-hoc signed v1.0.0 build. Verify the [published SHA-256](Homebrew/airtape.rb) before installing.
+
 ## Download & Gatekeeper (v1.0.0 · Apple Silicon · Ad-Hoc Signed)
 
 On macOS 14.2 or later, download **AirTape-1.0.0.dmg** from [GitHub Releases](https://github.com/escraft-me/AirTape/releases) and drag AirTape to Applications. This build is ad-hoc signed and has yet to be notarized by Apple. If Gatekeeper blocks it, verify the DMG against the [published SHA-256](Homebrew/airtape.rb) before removing quarantine in Terminal.
