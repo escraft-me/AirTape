@@ -1,6 +1,6 @@
 # AirTape
 
-[ESCraft](https://escraft.me) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/escraft-me/AirTape/releases) · [MIT](LICENSE)
+[Website](https://airtape.escraft.me) · [简体中文](README.zh-CN.md) · [Releases](https://github.com/escraft-me/AirTape/releases) · [MIT](LICENSE)
 
 Record both sides of a Mac call in one file. With everyone’s consent, press **⌥⌘R** to start and again to save. The default archive is `~/Documents/MeetingRecordings`.
 

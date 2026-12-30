@@ -1,6 +1,6 @@
 # AirTape
 
-[ESCraft 官网](https://escraft.me) · [English](README.md) · [下载](https://github.com/escraft-me/AirTape/releases) · [MIT 许可](LICENSE)
+[官网](https://airtape.escraft.me) · [English](README.md) · [下载](https://github.com/escraft-me/AirTape/releases) · [MIT 许可](LICENSE)
 
 将 Mac 通话双方的声音录进同一个文件。征得参与者同意后，按 **⌥⌘R** 开始，再按一次保存。默认目录为 `~/Documents/MeetingRecordings`。
 
